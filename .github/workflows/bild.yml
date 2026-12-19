@@ -1,0 +1,62 @@
+name: Build Android APK
+
+# Works with any zip name at the top level of the repo, or with the project files uploaded directly (not zipped).
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find and unzip project
+        run: |
+          echo "Files in repo root:"
+          ls -la
+          zip=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$zip" ]; then
+            echo "Unzipping $zip"
+            unzip -q -o "$zip"
+          else
+            echo "No zip found, using the files as uploaded."
+          fi
+          g=$(find . -name gradlew -not -path './.git/*' | head -n 1)
+          if [ -z "$g" ]; then
+            echo "::error::gradlew not found. Upload the project zip (or the android folder) to the repo."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$g")" >> "$GITHUB_ENV"
+          echo "Project folder: $(dirname "$g")"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Show Kotlin errors
+        if: failure()
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          echo "## Build errors" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^e: |What went wrong|error:" build.log | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-Mobile-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
